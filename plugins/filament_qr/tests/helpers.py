@@ -50,7 +50,10 @@ class FakePresets:
     def snapshot(self, config_keys=None):
         return {
             'revision': self.revision(),
-            'resources': {'filament': [{'name': n, 'visible': True, 'compatible': c} for n, c in self.profiles.items()]},
+            'resources': {
+                'filament': [{'name': n, 'visible': True, 'compatible': c} for n, c in self.profiles.items()],
+                'print': [{'name': '0.20mm Standard', 'visible': True, 'compatible': True}],
+            },
             'filament_slots': [{'slot': i, 'preset_name': n, 'compatible': True} for i, n in enumerate(self.slots)],
             'active_printer': {'name': self.printer},
             'presets_dirty': False,
@@ -101,6 +104,7 @@ class _LegacyFilaments:
 def legacy_host(slots=('Generic PLA',), profiles=('Generic PLA', 'Generic PETG')):
     bundle = types.SimpleNamespace(
         filaments=_LegacyFilaments(profiles),
+        prints=_LegacyFilaments(('0.20mm Standard',)),
         printers=types.SimpleNamespace(selected_preset_name=lambda: 'Printer A'),
         current_filament_preset_names=lambda: list(state['slots']))
     state = {'slots': list(slots)}

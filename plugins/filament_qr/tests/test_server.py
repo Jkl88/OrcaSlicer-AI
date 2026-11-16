@@ -114,6 +114,21 @@ class ServerTest(TempDirTest):
         self.assertEqual(self.request('GET', '/label/FQ-000000')[0].status, 404)
         self.assertEqual(self.request('GET', '/label/..%2F..%2Fetc')[0].status, 400)
 
+    def test_label_link_queues_activation_without_pin(self):
+        code = self.spool['code']
+        resp, body = self.request('GET', '/l/' + code + '?slot=1')
+        self.assertEqual(resp.status, 200)
+        self.assertIn(code.encode(), body)
+        pending = self.store.list_pending()
+        self.assertEqual((pending[0]['code'], pending[0]['slot']), (code, 1))
+        self.assertEqual(self.request('GET', '/l/FQ-000000')[0].status, 404)
+        self.assertEqual(self.request('GET', '/l/..%2F..%2Fetc')[0].status, 400)
+
+    def test_label_encodes_configured_link(self):
+        self.service.label_base = 'http://192.168.1.10:7654'
+        _, body = self.request('GET', '/label/' + self.spool['code'])
+        self.assertIn(b'<svg', body)
+
     def test_unknown_route(self):
         self.assertEqual(self.request('GET', '/nope')[0].status, 404)
 

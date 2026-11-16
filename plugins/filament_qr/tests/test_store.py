@@ -22,7 +22,7 @@ class StoreSchemaTest(TempDirTest):
         db.close()
 
         store = fq.Store(path)
-        self.assertEqual(store.schema_version(), 1)
+        self.assertEqual(store.schema_version(), fq.SCHEMA_VERSION)
         self.assertEqual(store.get_spool('FQ-ABCDEF')['profile'], 'Generic PLA')
         self.assertEqual(store.enqueue_scan('abcdef', 0)['code'], 'FQ-ABCDEF')
 

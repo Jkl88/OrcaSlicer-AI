@@ -34,12 +34,21 @@ class LabelAndDecodeTest(unittest.TestCase):
         return buf.getvalue()
 
     def test_svg_has_label_size_and_escapes_text(self):
-        svg = fq.qr_svg(self.spool)
+        svg = fq.qr_svg(self.spool, 'http://192.168.1.10:7654/l/FQ-1A2B3C', 'PLA Basic 0.4')
+        self.assertIn('Режим: PLA Basic 0.4', svg)
         self.assertIn('width="56mm" height="72mm"', svg)
         self.assertIn('&lt;b&gt;eSUN&lt;/b&gt; &amp; co', svg)
         self.assertNotIn('<b>', svg)
         self.assertNotIn('<script', svg)
         self.assertNotIn('href', svg)
+
+    def test_link_round_trips_to_code(self):
+        link = 'http://192.168.1.10:7654/l/FQ-1A2B3C'
+        self.assertEqual(fq.decode_qr_image(self.png(link)), ['FQ-1A2B3C'])
+        self.assertEqual(fq.normalize_code('http://192.168.1.10:7654/l/fq-1a2b3c?slot=2'), 'FQ-1A2B3C')
+        self.assertEqual(fq.normalize_code('FQ:FQ-1A2B3C'), 'FQ-1A2B3C')
+        with self.assertRaises(ValueError):
+            fq.normalize_code('http://192.168.1.10:7654/l/../etc')
 
     def test_generated_code_round_trips(self):
         self.assertEqual(fq.decode_qr_image(self.png('FQ:FQ-1A2B3C')), ['FQ-1A2B3C'])

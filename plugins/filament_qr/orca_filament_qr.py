@@ -68,7 +68,10 @@ def utc_now():
 
 
 def normalize_code(text):
-    text = str(text).strip().upper()
+    text = str(text).strip()
+    if '://' in text:  # label link http://host:port/l/FQ-XXXXXX: the code is the last path segment
+        text = unquote(urlparse(text).path).rstrip('/').rsplit('/', 1)[-1]
+    text = text.upper()
     if text.startswith('FQ:'):
         text = text[3:]
     if re.fullmatch(r'[0-9A-F]{6}', text):
@@ -80,8 +83,8 @@ def normalize_code(text):
 
 # --------------------------------------------------------------------------- labels
 
-def qr_svg(spool):
-    """Self-contained printable 56 x 72 mm label. The symbol uses ECC H."""
+def qr_svg(spool, link, process=''):
+    """Self-contained printable 56 x 72 mm label. The symbol uses ECC H and encodes the link."""
     import qrcode
     from qrcode.constants import ERROR_CORRECT_H
 
@@ -89,8 +92,12 @@ def qr_svg(spool):
     material = re.sub(r'[^\w+.-]', '', str(spool.get('material', '')).upper())[:10] or 'FILAMENT'
     brand = str(spool.get('brand', ''))
     title = str(spool.get('profile', ''))
+    process_svg = ''
+    if process:
+        process_svg = ('<text x="28" y="70.2" text-anchor="middle" font-family="Arial,sans-serif" font-size="2.1" '
+                       f'fill="#333">{escape(("Режим: " + process)[:36])}</text>')
     qr = qrcode.QRCode(error_correction=ERROR_CORRECT_H, border=4, box_size=1)
-    qr.add_data('FQ:' + code)
+    qr.add_data(link)
     qr.make(fit=True)
     matrix = qr.get_matrix()
     x0, y0, size = 5.5, 14.0, 45.0
@@ -116,22 +123,29 @@ def qr_svg(spool):
         f'font-weight="bold" fill="#111">{escape(code[3:])}</text>'
         '<text x="28" y="62.8" text-anchor="middle" font-family="Arial,sans-serif" font-size="4.1" '
         f'font-weight="bold" fill="#111">{escape(material)} · {escape(code[3:])}</text>'
-        f'<text x="28" y="67.2" text-anchor="middle" font-family="Arial,sans-serif" font-size="2.15" '
-        f'fill="#333">{escape(title[:34])}</text>'
-        '</svg>')
+        f'<text x="28" y="{66.0 if process else 67.2}" text-anchor="middle" font-family="Arial,sans-serif" '
+        f'font-size="2.15" fill="#333">{escape(title[:34])}</text>'
+        f'{process_svg}</svg>')
 
 
-def label_page(spool):
+def label_page(spool, link):
     return (f'<!doctype html><meta charset="utf-8"><title>Этикетка {escape(spool["code"])}</title><style>'
             'body{font:16px Arial;text-align:center;margin:24px}svg{max-width:96vw;height:auto}'
             '@page{margin:0;size:56mm 72mm}@media print{body{margin:0}button{display:none}}'
             '</style><button onclick="print()">Печать 56 × 72 мм</button>'
-            f'<div>{qr_svg(spool)}</div>')
+            f'<div>{qr_svg(spool, link, spool.get("print_profile", ""))}</div>')
+
+
+def activation_page(pending):
+    return ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<title>Filament QR</title><body style="font:18px Arial;margin:24px">'
+            f'<p>Катушка {escape(pending["code"])} поставлена в очередь на слот {int(pending["slot"]) + 1}.</p>'
+            '<p>OrcaSlicer применит профиль, когда компьютер получит запрос.</p></body>')
 
 
 # --------------------------------------------------------------------------- store
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class Store:
@@ -177,6 +191,9 @@ class Store:
                     created TEXT NOT NULL, updated TEXT NOT NULL)''')
                 db.execute('CREATE INDEX IF NOT EXISTS pending_status ON pending_scans(status, id)')
                 db.execute('PRAGMA user_version = 1')
+            if version < 2:
+                db.execute("ALTER TABLE spools ADD COLUMN print_profile TEXT NOT NULL DEFAULT ''")
+                db.execute('PRAGMA user_version = 2')
 
     # spools
 
@@ -190,20 +207,23 @@ class Store:
             row = db.execute('SELECT * FROM spools WHERE code=?', (code,)).fetchone()
             return dict(row) if row else None
 
-    def add_spool(self, profile, printer, material, brand='', notes='', token=None):
+    def add_spool(self, profile, printer, material, brand='', notes='', token=None, print_profile=''):
         profile, printer = str(profile).strip(), str(printer).strip()
         material, brand, notes = str(material).strip() or 'FILAMENT', str(brand).strip(), str(notes).strip()
+        print_profile = str(print_profile).strip()
         if not profile:
             raise ValueError('Выберите профиль филамента')
-        if len(profile) > 180 or len(printer) > 180 or len(material) > 40 or len(brand) > 80 or len(notes) > 300:
+        if len(profile) > 180 or len(printer) > 180 or len(material) > 40 or len(brand) > 80 or len(notes) > 300 \
+                or len(print_profile) > 180:
             raise ValueError('Слишком длинное значение')
         token = token or (lambda: secrets.token_hex(3).upper())
         with self._db() as db:
             for _ in range(20):
                 code = 'FQ-' + token()
                 try:
-                    db.execute('INSERT INTO spools VALUES (?,?,?,?,?,?,?)',
-                               (code, profile, printer, material, brand, notes, utc_now()))
+                    db.execute('INSERT INTO spools (code, profile, printer, material, brand, notes, created, print_profile) '
+                               'VALUES (?,?,?,?,?,?,?,?)',
+                               (code, profile, printer, material, brand, notes, utc_now(), print_profile))
                 except sqlite3.IntegrityError:
                     continue
                 return dict(db.execute('SELECT * FROM spools WHERE code=?', (code,)).fetchone())
@@ -441,6 +461,7 @@ class WorkspaceState:
     printer: str = ''
     slots: list = field(default_factory=list)      # preset name per zero-based slot
     profiles: list = field(default_factory=list)   # compatible, visible filament presets
+    prints: list = field(default_factory=list)     # compatible, visible process presets
     revision: str = ''
     dirty: bool = False
 
@@ -449,12 +470,15 @@ def read_workspace(host, caps):
     """Read printer, filament slots and compatible profiles. GUI thread only."""
     if caps.mode == 'automatic':
         snap = host.v1.presets.snapshot()
-        profiles = [p['name'] for p in snap.get('resources', {}).get('filament', ())
+        resources = snap.get('resources', {})
+        profiles = [p['name'] for p in resources.get('filament', ())
                     if p.get('visible') and p.get('compatible')]
+        prints = [p['name'] for p in resources.get('print', ()) if p.get('visible') and p.get('compatible')]
         return WorkspaceState(
             printer=str(snap.get('active_printer', {}).get('name', '')),
             slots=[str(s.get('preset_name', '')) for s in snap.get('filament_slots', ())],
             profiles=profiles,
+            prints=prints,
             revision=str(snap.get('revision', '')),
             dirty=bool(snap.get('presets_dirty')))
     bundle = host.preset_bundle()
@@ -464,10 +488,16 @@ def read_workspace(host, caps):
         preset = filaments.preset(i)
         if preset.is_visible and preset.is_compatible:
             profiles.append(preset.name)
+    prints = []
+    for i in range(bundle.prints.size()):
+        preset = bundle.prints.preset(i)
+        if preset.is_visible and preset.is_compatible:
+            prints.append(preset.name)
     edited = filaments.edited_preset()
     return WorkspaceState(printer=str(bundle.printers.selected_preset_name()),
                           slots=list(bundle.current_filament_preset_names()),
                           profiles=profiles,
+                          prints=prints,
                           dirty=bool(edited.is_dirty) if edited else False)
 
 
@@ -538,6 +568,7 @@ def attempt_pending(host, store, pending, caps):
 # --------------------------------------------------------------------------- shared service state
 
 class Service:
+    label_base = 'http://127.0.0.1'  # set by the controller to the LAN address the phone can reach
     """State shared by the LAN server and the GUI. Never calls orca."""
 
     def __init__(self, store, sessions=None):
@@ -718,7 +749,15 @@ class _Handler(BaseHTTPRequestHandler):
                 spool = self.service.store.get_spool(path[len('/label/'):])
                 if not spool:
                     return self.respond(404, 'Катушка не найдена', 'text/plain; charset=utf-8')
-                return self.respond(200, label_page(spool), 'text/html; charset=utf-8')
+                link = self.service.label_base + '/l/' + spool['code']
+                return self.respond(200, label_page(spool, link), 'text/html; charset=utf-8')
+            if path.startswith('/l/'):
+                slot = parse_qs(urlparse(self.path).query).get('slot', ['0'])[0]
+                try:
+                    pending = self.service.scan(path[len('/l/'):], slot)
+                except LookupError:
+                    return self.respond(404, 'Катушка не найдена', 'text/plain; charset=utf-8')
+                return self.respond(200, activation_page(pending), 'text/html; charset=utf-8')
             return self.respond(404, {'error': 'Не найдено'})
         except ValueError as exc:
             return self.respond(400, {'error': str(exc)})
@@ -877,6 +916,8 @@ class Controller:
         try:
             self.server.start(bind, self.settings.port)
             self.server_error = ''
+            if self.server.address:
+                self.service.label_base = f'http://{self.hosts[0]}:{self.server.address[1]}'
         except RuntimeError as exc:
             self.server_error = str(exc)
 
@@ -923,7 +964,7 @@ class Controller:
     def state(self, ws=None):
         ws = ws or self.refresh_workspace()
         base = {'mode': self.caps.mode, 'available': self.available, 'printer': ws.printer, 'slots': ws.slots,
-                'profiles': ws.profiles, 'dirty': ws.dirty}
+                'profiles': ws.profiles, 'prints': ws.prints, 'dirty': ws.dirty}
         if not self.available:
             return base
         address = self.server.address
@@ -957,8 +998,11 @@ class Controller:
             profile = str(data.get('profile', ''))
             if profile not in ws.profiles:
                 raise ValueError('Профиль недоступен для текущего принтера')
+            print_profile = str(data.get('print_profile', ''))
+            if print_profile and print_profile not in ws.prints:
+                raise ValueError('Профиль режимов недоступен для текущего принтера')
             spool = self.store.add_spool(profile, ws.printer, data.get('material', ''), data.get('brand', ''),
-                                         data.get('notes', ''))
+                                         data.get('notes', ''), print_profile=print_profile)
             out += [{'type': 'created', 'spool': spool}, self.label(spool['code'])]
         elif kind == 'delete':
             self.store.delete_spool(data.get('code', ''))
@@ -993,7 +1037,8 @@ class Controller:
         spool = self.store.get_spool(code)
         if spool is None:
             raise LookupError('Катушка не найдена')
-        return {'type': 'label', 'code': spool['code'], 'svg': qr_svg(spool)}
+        link = self.service.label_base + '/l/' + spool['code']
+        return {'type': 'label', 'code': spool['code'], 'svg': qr_svg(spool, link, spool.get('print_profile', ''))}
 
 
 # --------------------------------------------------------------------------- pages
@@ -1053,6 +1098,7 @@ option{color:#000}button{background:var(--orca-accent,#4a89e8);color:var(--orca-
 </style><h1>🧵 Filament QR</h1><div id="banner"></div>
 <div class="grid"><section><h2>Новая катушка</h2>
 <label>Профиль филамента</label><select id="profile"></select>
+<label>Профиль режимов (необязательно)</label><select id="print"></select>
 <label>Материал</label><input id="material" maxlength="40" placeholder="PLA / PETG / ABS">
 <label>Производитель, цвет</label><input id="brand" maxlength="80" placeholder="eSUN, чёрный">
 <label>Заметка</label><input id="notes" maxlength="300">
@@ -1070,7 +1116,7 @@ function post(type,data){orca.postMessage(Object.assign({type},data||{}))}
 function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
 function btn(text,fn,cls){const b=el('button',text,cls);b.onclick=fn;return b}
 function slotSelect(){const s=el('select');(S.slots&&S.slots.length?S.slots:['']).forEach((n,i)=>{const o=el('option','Слот '+(i+1)+(n?' — '+n:''));o.value=i;s.append(o)});s.style.width='auto';return s}
-$('add').onclick=()=>post('create',{profile:$('profile').value,material:$('material').value,brand:$('brand').value,notes:$('notes').value});
+$('add').onclick=()=>post('create',{profile:$('profile').value,print_profile:$('print').value,material:$('material').value,brand:$('brand').value,notes:$('notes').value});
 $('applyLan').onclick=()=>post('set_lan',{enabled:$('lan').checked,port:parseInt($('port').value,10)});
 $('rotate').onclick=()=>post('rotate_pin');$('revoke').onclick=()=>post('revoke_sessions');
 const STATUS={queued:'в очереди',manual:'выберите вручную',needs_attention:'нужно внимание',cancelled:'отменено'};
@@ -1080,6 +1126,7 @@ function render(s){S=s;
  else if(s.mode!=='automatic')b.append(el('p','Режим без автоматического выбора: после сканирования выберите показанный профиль в слоте вручную.','warn'));
  b.append(el('p','Принтер: '+(s.printer||'—')+'   ·   Слоты: '+((s.slots||[]).map((n,i)=>(i+1)+': '+n).join('; ')||'—'),'muted'));
  const old=$('profile').value;$('profile').replaceChildren();for(const n of s.profiles||[]){const o=el('option',n);o.value=n;$('profile').append(o)}if((s.profiles||[]).includes(old))$('profile').value=old;
+ const oldp=$('print').value;const none=el('option','— не задан —');none.value='';$('print').replaceChildren(none);for(const n of s.prints||[]){const o=el('option',n);o.value=n;$('print').append(o)}if((s.prints||[]).includes(oldp))$('print').value=oldp;
  if(!s.available)return;
  const ph=$('phone');ph.replaceChildren();
  if(s.server_error)ph.append(el('p',s.server_error,'err'));

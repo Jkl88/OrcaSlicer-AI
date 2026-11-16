@@ -14,6 +14,15 @@ class ControllerTest(TempDirTest):
         self.addCleanup(controller.shutdown)
         return controller, host
 
+    def test_create_links_process_profile_and_checks_it(self):
+        controller, _host = self.make()
+        [created, label, _state] = controller.handle({'type': 'create', 'profile': 'Generic PETG', 'material': 'PETG',
+                                                      'print_profile': '0.20mm Standard'})
+        self.assertEqual(created['spool']['print_profile'], '0.20mm Standard')
+        self.assertIn('Режим: 0.20mm Standard', label['svg'])
+        with self.assertRaises(ValueError):
+            controller.handle({'type': 'create', 'profile': 'Generic PETG', 'print_profile': 'Unknown 0.1'})
+
     def test_create_use_and_state(self):
         controller, host = self.make()
         [created, label, state] = controller.handle(
