@@ -48,7 +48,7 @@ try:
 except ImportError:
     orca = None
 
-DEFAULT_PORT = 8765
+DEFAULT_PORT = 7654
 MAX_JSON_BODY = 16 * 1024
 MAX_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_IMAGE_SIDE = 2600
