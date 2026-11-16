@@ -49,7 +49,6 @@ except ImportError:
     orca = None
 
 DEFAULT_PORT = 7654
-PROFILE_LINKS_FILE = 'filament_profiles.json'  # read by OrcaSlicer to link filament profiles with process profiles
 MAX_JSON_BODY = 16 * 1024
 MAX_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_IMAGE_SIDE = 2600
@@ -143,7 +142,6 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self.migrate()
-        self.sync_profile_links()
 
     @contextmanager
     def _db(self):
@@ -192,21 +190,6 @@ class Store:
             row = db.execute('SELECT * FROM spools WHERE code=?', (code,)).fetchone()
             return dict(row) if row else None
 
-    def sync_profile_links(self):
-        """Writes the filament profile names in use, so OrcaSlicer can link them with process profiles on save."""
-        with self._db() as db:
-            names = sorted({row[0] for row in db.execute('SELECT DISTINCT profile FROM spools')})
-        tmp = None
-        try:
-            fd, tmp = tempfile.mkstemp(dir=str(self.path.parent), suffix='.tmp')
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                json.dump(names, f, ensure_ascii=False)
-            os.replace(tmp, self.path.parent / PROFILE_LINKS_FILE)
-        except OSError:
-            # The link file is a convenience for OrcaSlicer; a failed write must not fail spool storage.
-            if tmp is not None and os.path.exists(tmp):
-                os.remove(tmp)
-
     def add_spool(self, profile, printer, material, brand='', notes='', token=None):
         profile, printer = str(profile).strip(), str(printer).strip()
         material, brand, notes = str(material).strip() or 'FILAMENT', str(brand).strip(), str(notes).strip()
@@ -215,7 +198,6 @@ class Store:
         if len(profile) > 180 or len(printer) > 180 or len(material) > 40 or len(brand) > 80 or len(notes) > 300:
             raise ValueError('Слишком длинное значение')
         token = token or (lambda: secrets.token_hex(3).upper())
-        spool = None
         with self._db() as db:
             for _ in range(20):
                 code = 'FQ-' + token()
@@ -224,19 +206,13 @@ class Store:
                                (code, profile, printer, material, brand, notes, utc_now()))
                 except sqlite3.IntegrityError:
                     continue
-                spool = dict(db.execute('SELECT * FROM spools WHERE code=?', (code,)).fetchone())
-                break
-        if spool is None:
-            raise RuntimeError('Не удалось создать уникальный код')
-        self.sync_profile_links()
-        return spool
+                return dict(db.execute('SELECT * FROM spools WHERE code=?', (code,)).fetchone())
+        raise RuntimeError('Не удалось создать уникальный код')
 
     def delete_spool(self, code):
         code = normalize_code(code)
         with self._db() as db:
-            removed = db.execute('DELETE FROM spools WHERE code=?', (code,)).rowcount > 0
-        self.sync_profile_links()
-        return removed
+            return db.execute('DELETE FROM spools WHERE code=?', (code,)).rowcount > 0
 
     # scan queue
 

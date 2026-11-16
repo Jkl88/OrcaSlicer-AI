@@ -85,27 +85,6 @@ class StoreSpoolTest(TempDirTest):
 
 
 class PendingQueueTest(TempDirTest):
-    def test_profile_links_list_profiles_in_use(self):
-        import json
-        store = fq.Store(self.tmp / 'db.sqlite3')
-        links = self.tmp / fq.PROFILE_LINKS_FILE
-        self.assertEqual(json.loads(links.read_text(encoding='utf-8')), [])
-        first = store.add_spool('Generic PLA', 'Printer A', 'PLA')
-        store.add_spool('Generic PLA', 'Printer A', 'PLA')
-        store.add_spool('Бренд ABS', 'Printer A', 'ABS')
-        self.assertEqual(json.loads(links.read_text(encoding='utf-8')), ['Generic PLA', 'Бренд ABS'])
-        store.delete_spool(first['code'])
-        self.assertEqual(json.loads(links.read_text(encoding='utf-8')), ['Generic PLA', 'Бренд ABS'])
-        store.delete_spool('FQ-000000')
-        self.assertEqual(json.loads(links.read_text(encoding='utf-8')), ['Generic PLA', 'Бренд ABS'])
-
-    def test_profile_links_write_failure_keeps_spools(self):
-        store = fq.Store(self.tmp / 'db.sqlite3')
-        (self.tmp / fq.PROFILE_LINKS_FILE).unlink()
-        (self.tmp / fq.PROFILE_LINKS_FILE).mkdir()  # a directory blocks the replace
-        spool = store.add_spool('Generic PLA', 'Printer A', 'PLA')
-        self.assertEqual(store.get_spool(spool['code'])['profile'], 'Generic PLA')
-
     def test_pending_scans_survive_reopen(self):
         path = self.tmp / 'db.sqlite3'
         store = fq.Store(path)

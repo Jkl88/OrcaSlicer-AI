@@ -2,7 +2,6 @@
 
 #include <boost/filesystem/path.hpp>
 
-#include <set>
 #include <string>
 
 namespace Slic3r {
@@ -26,9 +25,5 @@ boost::filesystem::path plugin_storage_path(const std::string& plugin_key);
 
 // Removes only plugin_key's private data directory. Missing data is not an error.
 bool delete_plugin_storage(const std::string& plugin_key, std::string& error);
-
-// Filament profile names used by the filament_qr plugin, read from its storage file
-// filament_profiles.json. Empty when the plugin is not installed or has no profiles.
-std::set<std::string> plugin_filament_profiles();
 
 } // namespace Slic3r

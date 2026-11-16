@@ -3317,13 +3317,6 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionStrings{L("(Undefined)")});
     def->cli = ConfigOptionDef::nocli;
 
-    def = this->add("filament_print_profile", coString);
-    def->label = L("Linked process profile");
-    def->tooltip = L("Process profile linked to this filament profile. Set when a filament used by the filament_qr plugin is saved.");
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionString{""});
-    def->cli = ConfigOptionDef::nocli;
-
     def = this->add("infill_direction", coFloat);
     def->label = L("Sparse infill direction");
     def->category = L("Strength");
