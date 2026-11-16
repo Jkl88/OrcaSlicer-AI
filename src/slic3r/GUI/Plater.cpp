@@ -1,4 +1,5 @@
 #include "Plater.hpp"
+#include "slic3r/plugin/host/PluginHostStorage.hpp"
 #include "../Utils/NetworkAgent.hpp"
 #include "../Utils/NetworkAgentFactory.hpp"
 #include "libslic3r/Config.hpp"
@@ -10434,6 +10435,21 @@ void Plater::priv::set_filament_slot_preset(int idx, const std::string& preset_n
         sidebar->auto_calc_flushing_volumes(idx);
 }
 
+// Switches to the process profile linked to a filament profile, when that profile exists and is compatible.
+static void select_linked_print_profile(const std::string& filament_name)
+{
+    PresetBundle& bundle = *wxGetApp().preset_bundle;
+    const Preset* filament = bundle.filaments.find_preset(filament_name);
+    if (filament == nullptr)
+        return;
+    const std::string link = filament->config.opt_string("filament_print_profile");
+    if (link.empty() || link == bundle.prints.get_edited_preset().name)
+        return;
+    const Preset* print = bundle.prints.find_preset(link);
+    if (print != nullptr && print->is_compatible)
+        wxGetApp().get_tab(Preset::TYPE_PRINT)->select_preset(link);
+}
+
 void Plater::priv::on_select_preset(wxCommandEvent &evt)
 {
     PlaterPresetComboBox* combo = static_cast<PlaterPresetComboBox*>(evt.GetEventObject());
@@ -10524,6 +10540,8 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
             update_objects_position_when_select_preset([this, &preset_type, &preset_name]() {
                 wxWindowUpdateLocker noUpdates2(sidebar->filament_panel());
                 wxGetApp().get_tab(preset_type)->select_preset(preset_name);
+                if (preset_type == Preset::TYPE_FILAMENT)
+                    select_linked_print_profile(preset_name);
                 // update plater with new config
                 q->on_config_change(wxGetApp().preset_bundle->full_config());
             });
@@ -17641,6 +17659,7 @@ FilamentSelectionResult Plater::select_filament_preset_for_plugin(size_t slot, c
     }
 
     p->sidebar->update_presets(Preset::TYPE_FILAMENT);
+    select_linked_print_profile(preset_name);
     on_config_change(bundle.full_config());
     result.status  = PresetTransactionStatus::Applied;
     result.message = "Filament preset applied";

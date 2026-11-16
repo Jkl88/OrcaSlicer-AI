@@ -2,10 +2,15 @@
 
 #include "slic3r/plugin/PluginAuditManager.hpp"
 #include "slic3r/plugin/PluginDescriptor.hpp"
+#include "slic3r/plugin/PluginManager.hpp"
 
 #include <libslic3r/Utils.hpp>
 
 #include <boost/filesystem.hpp>
+#include <boost/log/trivial.hpp>
+#include <boost/nowide/fstream.hpp>
+
+#include <nlohmann/json.hpp>
 
 #include <stdexcept>
 
@@ -126,6 +131,28 @@ bool delete_plugin_storage(const std::string& plugin_key, std::string& error)
     }
 
     return true;
+}
+
+std::set<std::string> plugin_filament_profiles()
+{
+    // Local plugin keys derive from the entry file stem, so this finds orca_filament_qr.py without a manifest.
+    std::set<std::string> names;
+    PluginDescriptor descriptor;
+    if (!PluginManager::instance().try_get_plugin_descriptor(make_local_plugin_key("orca_filament_qr"), descriptor))
+        return names;
+    try {
+        const fs::path file = plugin_storage_path(descriptor.plugin_key) / "filament_profiles.json";
+        if (!fs::exists(file))
+            return names;
+        boost::nowide::ifstream stream(file.string());
+        const nlohmann::json list = nlohmann::json::parse(stream);
+        for (const auto& item : list)
+            if (item.is_string())
+                names.insert(item.get<std::string>());
+    } catch (const std::exception& ex) {
+        BOOST_LOG_TRIVIAL(warning) << "Failed to read filament_qr profile links: " << ex.what();
+    }
+    return names;
 }
 
 } // namespace Slic3r

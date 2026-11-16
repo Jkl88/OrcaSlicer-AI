@@ -1,6 +1,7 @@
 // #include "libslic3r/GCodeSender.hpp"
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include "slic3r/plugin/host/PluginHostStorage.hpp"
 #include "PresetHints.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -7384,6 +7385,10 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
             compatible_printers->values.push_back(_curr_printer->name);
     }
     // Save the preset into Slic3r::data_dir / presets / section_name / preset_name.json
+    // A filament profile used by the filament_qr plugin is linked to the process profile it is saved with.
+    if (m_type == Preset::TYPE_FILAMENT && plugin_filament_profiles().count(m_presets->get_selected_preset_name()) > 0)
+        m_presets->get_edited_preset().config.set_key_value("filament_print_profile",
+            new ConfigOptionString(wxGetApp().preset_bundle->prints.get_selected_preset_name()));
     m_presets->save_current_preset(name, detach, save_to_project, nullptr);
 
     //BBS create new settings
